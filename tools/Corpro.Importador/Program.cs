@@ -143,12 +143,21 @@ static List<FilaExcel> LeerExcel(string ruta)
     using var libro = new XLWorkbook(ruta);
     var hoja = libro.Worksheet(1);
 
-    // Algunos reportes traen filas de título ("Elaborado:", "Responsable:") antes de los encabezados:
-    // se toma como encabezado la primera fila que contenga la columna IDNroServicio.
+    // Los reportes varían: algunos traen filas de título ("Elaborado:", "Responsable:") antes de los
+    // encabezados, y los nombres pueden venir con espacios ("Nro Interrupcion") o con otro nombre
+    // ("Suministro" en lugar de "IDNroServicio"). Se normalizan quitando espacios y aplicando alias.
+    static string Clave(string s)
+    {
+        var k = Regex.Replace(s, @"\s+", "");
+        return k.Equals("Suministro", StringComparison.OrdinalIgnoreCase) ? "IDNroServicio" : k;
+    }
+
     var filaEncabezado = hoja.RowsUsed().Take(20)
-        .FirstOrDefault(r => r.CellsUsed().Any(c => c.GetString().Trim().Equals("IDNroServicio", StringComparison.OrdinalIgnoreCase)))
-        ?? throw new InvalidOperationException("Falta la columna 'IDNroServicio' en las primeras 20 filas.");
-    var encabezado = filaEncabezado.CellsUsed().ToDictionary(c => c.GetString().Trim(), c => c.Address.ColumnNumber, StringComparer.OrdinalIgnoreCase);
+        .FirstOrDefault(r => r.CellsUsed().Any(c => Clave(c.GetString()).Equals("IDNroServicio", StringComparison.OrdinalIgnoreCase)))
+        ?? throw new InvalidOperationException("Falta la columna 'IDNroServicio' (o 'Suministro') en las primeras 20 filas.");
+    var encabezado = filaEncabezado.CellsUsed()
+        .GroupBy(c => Clave(c.GetString()), StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.First().Address.ColumnNumber, StringComparer.OrdinalIgnoreCase);
 
     int Col(string nombre) => encabezado.TryGetValue(nombre, out var n) ? n : throw new InvalidOperationException($"Falta la columna '{nombre}'.");
     string? Texto(IXLRow r, string nombre) => encabezado.ContainsKey(nombre) ? Normalizar(r.Cell(Col(nombre)).GetString()) : null;
